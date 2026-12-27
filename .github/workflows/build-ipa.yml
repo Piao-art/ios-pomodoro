@@ -1,0 +1,65 @@
+name: Build iOS IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Regenerate project if needed
+        run: |
+          if ! xcodebuild -list -project Pomodoro.xcodeproj >/dev/null 2>&1; then
+            if ! command -v xcodegen >/dev/null 2>&1; then
+              brew install xcodegen
+            fi
+            xcodegen generate
+          fi
+
+      - name: Build unsigned iOS app
+        run: |
+          xcodebuild clean build \
+            -project Pomodoro.xcodeproj \
+            -target Pomodoro \
+            -configuration Release \
+            -sdk iphoneos \
+            SYMROOT="$PWD/build" \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R "$PWD/build/Release-iphoneos/Pomodoro.app" Payload/
+          zip -qry Pomodoro.ipa Payload
+          ls -lh Pomodoro.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pomodoro-IPA
+          path: Pomodoro.ipa
+
+      - name: Publish IPA to GitHub Releases
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          gh release create "$TAG" Pomodoro.ipa \
+            --title "番茄钟 Pomodoro $TAG" \
+            --notes "未签名 iOS 安装包（Pomodoro.ipa）。可在 Windows / Mac 上使用 Sideloadly、AltStore 或 SideStore 配合 Apple ID 签名安装到 iPhone / iPad。"
